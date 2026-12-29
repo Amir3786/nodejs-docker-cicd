@@ -73,6 +73,7 @@ jobs:
           printf '%s\n' "$VM_KNOWN_HOSTS" > ~/.ssh/known_hosts
           chmod 600 ~/.ssh/known_hosts
 
+      
       - name: Deploy application to Azure VM
         env:
           VM_HOST: ${{ secrets.VM_HOST }}
@@ -80,6 +81,29 @@ jobs:
         run: |
           ssh -o BatchMode=yes \
               -o StrictHostKeyChecking=yes \
-              "$VM_USER@$VM_HOST" \
-              "cd /home/devops/nodejs-docker-cicd && sudo -n docker compose pull && sudo -n docker compose up -d && sudo -n docker compose ps"
+              "$VM_USER@$VM_HOST" '
+                set -e
+
+                cd /home/devops/nodejs-docker-cicd
+
+                sudo -n docker compose pull
+                sudo -n docker compose up -d
+                sudo -n docker compose ps
+
+                echo "Starting post-deployment health checks..."
+
+                for attempt in $(seq 1 10); do
+                  if curl --fail --silent --show-error http://localhost:3000/health; then
+                    echo "Health check passed!"
+                    exit 0
+                  fi
+
+                  echo "Health check attempt $attempt failed. Retrying in 5 seconds..."
+                  sleep 5
+                done
+
+                echo "Health check failed after 10 attempts."
+                sudo -n docker compose logs --tail=50
+                exit 1
+              '
 
