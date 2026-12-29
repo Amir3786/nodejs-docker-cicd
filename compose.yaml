@@ -1,6 +1,6 @@
 services:
   app:
-    build: .
+    image: ghcr.io/amir3786/nodejs-docker-cicd:latest
     container_name: nodejs-api
     ports:
       - "3000:3000"

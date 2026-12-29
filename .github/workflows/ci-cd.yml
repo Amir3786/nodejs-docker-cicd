@@ -52,3 +52,34 @@ jobs:
           tags: |
             ghcr.io/amir3786/nodejs-docker-cicd:latest
             ghcr.io/amir3786/nodejs-docker-cicd:${{ github.sha }}
+
+  deploy-to-azure:
+    needs: build-and-publish
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Set up SSH agent
+        uses: webfactory/ssh-agent@v0.9.0
+        with:
+          ssh-private-key: ${{ secrets.VM_SSH_KEY }}
+
+      - name: Configure SSH host verification
+        env:
+          VM_HOST: ${{ secrets.VM_HOST }}
+          VM_KNOWN_HOSTS: ${{ secrets.VM_KNOWN_HOSTS }}
+        run: |
+          mkdir -p ~/.ssh
+          chmod 700 ~/.ssh
+          printf '%s\n' "$VM_KNOWN_HOSTS" > ~/.ssh/known_hosts
+          chmod 600 ~/.ssh/known_hosts
+
+      - name: Deploy application to Azure VM
+        env:
+          VM_HOST: ${{ secrets.VM_HOST }}
+          VM_USER: ${{ secrets.VM_USER }}
+        run: |
+          ssh -o BatchMode=yes \
+              -o StrictHostKeyChecking=yes \
+              "$VM_USER@$VM_HOST" \
+              "cd /home/devops/nodejs-docker-cicd && sudo -n docker compose pull && sudo -n docker compose up -d && sudo -n docker compose ps"
+
