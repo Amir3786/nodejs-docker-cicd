@@ -1,3 +1,4 @@
+
 const express = require('express');
 
 const app = express();
@@ -21,7 +22,13 @@ app.get('/health', (req, res) => {
     });
 });
 
-// Start the server
-app.listen(PORT, '0.0.0.0', () => {
-    console.log(`Server is running on port ${PORT}`);
-});
+// Start the server only when this file is executed directly
+if (require.main === module) {
+    app.listen(PORT, '0.0.0.0', () => {
+        console.log(`Server is running on port ${PORT}`);
+    });
+}
+
+// Export the Express application for automated testing
+module.exports = app;
+
