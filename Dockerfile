@@ -1,6 +1,6 @@
 
-# Step 1: Use Node.js 22 Alpine as the base image
-FROM node:22-alpine
+# Step 1: Use Node.js 26 Alpine as the base image
+FROM node:26-alpine
 
 # Step 2: Set the working directory inside the container
 WORKDIR /app
