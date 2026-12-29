@@ -73,7 +73,6 @@ jobs:
           printf '%s\n' "$VM_KNOWN_HOSTS" > ~/.ssh/known_hosts
           chmod 600 ~/.ssh/known_hosts
 
-      
       - name: Deploy application to Azure VM
         env:
           VM_HOST: ${{ secrets.VM_HOST }}
@@ -88,30 +87,89 @@ jobs:
 
                 cd /home/devops/nodejs-docker-cicd
 
-                echo "Updating Docker image tag to: $IMAGE_TAG"
+                OLD_IMAGE_TAG=$(grep '^IMAGE_TAG=' .env | cut -d= -f2-)
 
-                printf 'IMAGE_TAG=%s\n' "$IMAGE_TAG" > .env
+                if [ -z "$OLD_IMAGE_TAG" ]; then
+                  echo "ERROR: Previous image tag not found. Cannot deploy safely."
+                  exit 1
+                fi
 
-                echo "Pulling the commit-specific Docker image..."
-                sudo -n docker compose pull
+                echo "Previous image: $OLD_IMAGE_TAG"
+                echo "New image: $IMAGE_TAG"
 
-                echo "Deploying the new application..."
-                sudo -n docker compose up -d
-                sudo -n docker compose ps
+                if [ "$OLD_IMAGE_TAG" = "$IMAGE_TAG" ]; then
+                  echo "The requested image is already deployed."
+                  exit 0
+                fi
 
-                echo "Starting post-deployment health checks..."
+                check_health() {
+                  echo "Checking application health..."
 
-                for attempt in $(seq 1 10); do
-                  if curl --fail --silent --show-error http://localhost:3000/health; then
-                    echo "Health check passed!"
-                    exit 0
+                  for attempt in $(seq 1 10); do
+                    if curl --fail --silent --show-error http://localhost:3000/health; then
+                      echo
+                      return 0
+                    fi
+
+                    echo "Health check attempt $attempt failed. Retrying in 5 seconds..."
+                    sleep 5
+                  done
+
+                  return 1
+                }
+
+                rollback() {
+                  echo "ERROR: New deployment failed."
+                  echo "Rolling back to previous image: $OLD_IMAGE_TAG"
+
+                  printf 'IMAGE_TAG=%s\n' "$OLD_IMAGE_TAG" > .env
+
+                  if ! sudo -n docker compose pull; then
+                    echo "ERROR: Could not pull the previous image."
+                    return 1
                   fi
 
-                  echo "Health check attempt $attempt failed. Retrying in 5 seconds..."
-                  sleep 5
-                done
+                  if ! sudo -n docker compose up -d; then
+                    echo "ERROR: Could not restart the previous application."
+                    return 1
+                  fi
 
-                echo "Health check failed after 10 attempts."
-                sudo -n docker compose logs --tail=50
+                  sudo -n docker compose ps
+
+                  if check_health; then
+                    echo "ROLLBACK SUCCESSFUL: Previous application is healthy."
+                  else
+                    echo "CRITICAL: Rollback health check failed."
+                    sudo -n docker compose logs --tail=50
+                    return 1
+                  fi
+
+                  return 0
+                }
+
+                echo "Updating Docker image tag..."
+                printf 'IMAGE_TAG=%s\n' "$IMAGE_TAG" > .env
+
+                echo "Pulling new Docker image..."
+                if ! sudo -n docker compose pull; then
+                  rollback || true
+                  exit 1
+                fi
+
+                echo "Deploying new application..."
+                if ! sudo -n docker compose up -d; then
+                  rollback || true
+                  exit 1
+                fi
+
+                sudo -n docker compose ps
+
+                echo "Running post-deployment health checks..."
+                if check_health; then
+                  echo "DEPLOYMENT SUCCESSFUL!"
+                  exit 0
+                fi
+
+                rollback || true
                 exit 1
           REMOTE
