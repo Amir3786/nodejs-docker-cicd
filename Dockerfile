@@ -1,24 +1,39 @@
+# Stage 1: Build the application and install production dependencies
+FROM node:26-alpine3.25 AS builder
 
-# Step 1: Use Node.js 26 Alpine as the base image
-FROM node:26-alpine
-
-# Step 2: Set the working directory inside the container
 WORKDIR /app
 
-# Step 3: Copy package files first
 COPY package*.json ./
 
-# Step 4: Install production dependencies only
 RUN npm ci --omit=dev
 
-# Step 5: Copy application source code
-COPY --chown=node:node app.js ./
+COPY app.js ./
 
-# Step 6: Run the application as a non-root user
+
+# Stage 2: Create a minimal production image without npm
+FROM alpine:3.25 AS runtime
+
+# Update Alpine packages and install required runtime libraries
+RUN apk upgrade --no-cache \
+    && apk add --no-cache libstdc++ libatomic dumb-init \
+    && addgroup -g 1000 node \
+    && adduser -u 1000 -G node -s /bin/sh -D node \
+    && mkdir -p /app \
+    && chown node:node /app
+
+WORKDIR /app
+
+# Copy only the Node.js runtime and application files
+COPY --from=builder /usr/local/bin/node /usr/local/bin/
+COPY --from=builder /usr/local/bin/docker-entrypoint.sh /usr/local/bin/
+COPY --from=builder --chown=node:node /app/node_modules ./node_modules
+COPY --from=builder --chown=node:node /app/app.js ./app.js
+
+# Start the application with a non-root user
+ENV NODE_ENV=production
 USER node
 
-# Step 7: Document the application port
 EXPOSE 3000
 
-# Step 8: Start the application
-CMD ["node", "app.js"]
+ENTRYPOINT ["docker-entrypoint.sh"]
+CMD ["dumb-init", "node", "app.js"]
