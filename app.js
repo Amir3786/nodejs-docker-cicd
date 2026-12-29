@@ -1,0 +1,27 @@
+const express = require('express');
+
+const app = express();
+
+const PORT = process.env.PORT || 3000;
+
+// Basic API endpoint
+app.get('/', (req, res) => {
+    res.status(200).json({
+        message: 'Welcome to our Node.js Docker CI/CD project!',
+        application: 'Express API',
+        status: 'Running'
+    });
+});
+
+// Health-check endpoint
+app.get('/health', (req, res) => {
+    res.status(200).json({
+        status: 'healthy',
+        uptime: process.uptime()
+    });
+});
+
+// Start the server
+app.listen(PORT, '0.0.0.0', () => {
+    console.log(`Server is running on port ${PORT}`);
+});
