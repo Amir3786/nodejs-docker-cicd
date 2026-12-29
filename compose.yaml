@@ -1,6 +1,6 @@
 services:
   app:
-    image: ghcr.io/amir3786/nodejs-docker-cicd:latest
+    image: ghcr.io/amir3786/nodejs-docker-cicd:${IMAGE_TAG:-latest}
     container_name: nodejs-api
     ports:
       - "3000:3000"
