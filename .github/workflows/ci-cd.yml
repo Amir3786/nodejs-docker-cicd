@@ -53,6 +53,15 @@ jobs:
             ghcr.io/amir3786/nodejs-docker-cicd:latest
             ghcr.io/amir3786/nodejs-docker-cicd:${{ github.sha }}
 
+      - name: Scan Docker image for vulnerabilities with Trivy
+        uses: aquasecurity/trivy-action@v0.36.0
+        with:
+          image-ref: ${{ env.IMAGE_NAME }}:${{ github.sha }}
+          format: table
+          exit-code: '1'
+          ignore-unfixed: true
+          vuln-type: 'os,library'
+          severity: 'CRITICAL,HIGH'
   deploy-to-azure:
     needs: build-and-publish
     runs-on: ubuntu-latest
