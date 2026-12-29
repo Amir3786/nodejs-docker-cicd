@@ -11,9 +11,9 @@ test('GET / should return welcome message', async () => {
 
     assert.strictEqual(response.status, 200);
     assert.strictEqual(
-        response.body.message,
-        'Welcome to our Node.js Docker CI/CD project!'
-    );
+    response.body.message,
+    'Welcome! Automatic CI/CD deployment is working!'
+);
     assert.strictEqual(response.body.application, 'Express API');
     assert.strictEqual(response.body.status, 'Running');
 });

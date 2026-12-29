@@ -8,7 +8,7 @@ const PORT = process.env.PORT || 3000;
 // Basic API endpoint
 app.get('/', (req, res) => {
     res.status(200).json({
-        message: 'Welcome to our Node.js Docker CI/CD project!',
+        message: 'Welcome! Automatic CI/CD deployment is working!',
         application: 'Express API',
         status: 'Running'
     });
