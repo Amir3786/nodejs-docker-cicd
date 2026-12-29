@@ -78,15 +78,24 @@ jobs:
         env:
           VM_HOST: ${{ secrets.VM_HOST }}
           VM_USER: ${{ secrets.VM_USER }}
+          IMAGE_TAG: ${{ github.sha }}
         run: |
           ssh -o BatchMode=yes \
               -o StrictHostKeyChecking=yes \
-              "$VM_USER@$VM_HOST" '
+              "$VM_USER@$VM_HOST" \
+              "IMAGE_TAG='$IMAGE_TAG' bash -s" <<'REMOTE'
                 set -e
 
                 cd /home/devops/nodejs-docker-cicd
 
+                echo "Updating Docker image tag to: $IMAGE_TAG"
+
+                printf 'IMAGE_TAG=%s\n' "$IMAGE_TAG" > .env
+
+                echo "Pulling the commit-specific Docker image..."
                 sudo -n docker compose pull
+
+                echo "Deploying the new application..."
                 sudo -n docker compose up -d
                 sudo -n docker compose ps
 
@@ -105,5 +114,4 @@ jobs:
                 echo "Health check failed after 10 attempts."
                 sudo -n docker compose logs --tail=50
                 exit 1
-              '
-
+          REMOTE
