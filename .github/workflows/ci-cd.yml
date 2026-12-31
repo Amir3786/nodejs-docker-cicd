@@ -74,7 +74,6 @@ jobs:
 
       - name: Configure SSH host verification
         env:
-          VM_HOST: ${{ secrets.VM_HOST }}
           VM_KNOWN_HOSTS: ${{ secrets.VM_KNOWN_HOSTS }}
         run: |
           mkdir -p ~/.ssh
@@ -96,14 +95,18 @@ jobs:
 
                 cd /home/devops/nodejs-docker-cicd
 
-                OLD_IMAGE_TAG=$(grep '^IMAGE_TAG=' .env | cut -d= -f2-)
+                OLD_IMAGE_TAG=""
 
-                if [ -z "$OLD_IMAGE_TAG" ]; then
-                  echo "ERROR: Previous image tag not found. Cannot deploy safely."
-                  exit 1
+                if [ -f .env ]; then
+                  OLD_IMAGE_TAG=$(grep '^IMAGE_TAG=' .env | cut -d= -f2- || true)
                 fi
 
-                echo "Previous image: $OLD_IMAGE_TAG"
+                if [ -z "$OLD_IMAGE_TAG" ]; then
+                  echo "First deployment detected."
+                else
+                  echo "Previous image: $OLD_IMAGE_TAG"
+                fi
+
                 echo "New image: $IMAGE_TAG"
 
                 if [ "$OLD_IMAGE_TAG" = "$IMAGE_TAG" ]; then
@@ -115,12 +118,12 @@ jobs:
                   echo "Checking application health..."
 
                   for attempt in $(seq 1 10); do
-                    if curl --fail --silent --show-error http://localhost:3000/health; then
+                    if curl --fail --silent http://localhost:3000/health; then
                       echo
                       return 0
                     fi
 
-                    echo "Health check attempt $attempt failed. Retrying in 5 seconds..."
+                    echo "Health check attempt $attempt failed. Retrying..."
                     sleep 5
                   done
 
@@ -128,25 +131,33 @@ jobs:
                 }
 
                 rollback() {
-                  echo "ERROR: New deployment failed."
-                  echo "Rolling back to previous image: $OLD_IMAGE_TAG"
+                  echo "Deployment failed."
+
+                  if [ -z "$OLD_IMAGE_TAG" ]; then
+                    echo "No previous version exists. Stopping failed deployment."
+                    sudo -n docker compose down || true
+                    rm -f .env
+                    return 0
+                  fi
+
+                  echo "Rolling back to: $OLD_IMAGE_TAG"
 
                   printf 'IMAGE_TAG=%s\n' "$OLD_IMAGE_TAG" > .env
 
                   if ! sudo -n docker compose pull; then
-                    echo "ERROR: Could not pull the previous image."
+                    echo "ERROR: Previous image could not be pulled."
                     return 1
                   fi
 
                   if ! sudo -n docker compose up -d; then
-                    echo "ERROR: Could not restart the previous application."
+                    echo "ERROR: Previous application could not restart."
                     return 1
                   fi
 
                   sudo -n docker compose ps
 
                   if check_health; then
-                    echo "ROLLBACK SUCCESSFUL: Previous application is healthy."
+                    echo "ROLLBACK SUCCESSFUL."
                   else
                     echo "CRITICAL: Rollback health check failed."
                     sudo -n docker compose logs --tail=50
@@ -159,13 +170,13 @@ jobs:
                 echo "Updating Docker image tag..."
                 printf 'IMAGE_TAG=%s\n' "$IMAGE_TAG" > .env
 
-                echo "Pulling new Docker image..."
+                echo "Pulling Docker image..."
                 if ! sudo -n docker compose pull; then
                   rollback || true
                   exit 1
                 fi
 
-                echo "Deploying new application..."
+                echo "Starting application..."
                 if ! sudo -n docker compose up -d; then
                   rollback || true
                   exit 1
@@ -173,7 +184,6 @@ jobs:
 
                 sudo -n docker compose ps
 
-                echo "Running post-deployment health checks..."
                 if check_health; then
                   echo "DEPLOYMENT SUCCESSFUL!"
                   exit 0

@@ -3,7 +3,7 @@ services:
     image: ghcr.io/amir3786/nodejs-docker-cicd:${IMAGE_TAG:-latest}
     container_name: nodejs-api
     ports:
-      - "3000:3000"
+      - "127.0.0.1:3000:3000"
     environment:
       PORT: 3000
     restart: unless-stopped

@@ -1,0 +1,14 @@
+location              = "centralindia"
+resource_group_name   = "rg-nodejs-terraform"
+environment           = "test"
+vm_name               = "vm-nodejs-app"
+vm_size               = "Standard_B2s"
+admin_username        = "devops"
+
+vnet_address_space    = ["10.0.0.0/16"]
+subnet_address_prefix = ["10.0.1.0/24"]
+
+# Replace with your public IP followed by /32
+allowed_ssh_cidr = "203.0.113.10/32"
+
+# Supply your SSH public key in your local terraform.tfvars file.
