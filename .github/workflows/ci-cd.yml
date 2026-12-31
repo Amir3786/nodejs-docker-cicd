@@ -1,4 +1,5 @@
 
+
 name: Node.js Docker CI/CD
 
 on:
@@ -62,133 +63,168 @@ jobs:
           ignore-unfixed: true
           vuln-type: 'os,library'
           severity: 'CRITICAL,HIGH'
+
   deploy-to-azure:
     needs: build-and-publish
     runs-on: ubuntu-latest
 
-    steps:
-      - name: Set up SSH agent
-        uses: webfactory/ssh-agent@v0.10.0
-        with:
-          ssh-private-key: ${{ secrets.VM_SSH_KEY }}
+    permissions:
+      contents: read
+      id-token: write
 
-      - name: Configure SSH host verification
-        env:
-          VM_KNOWN_HOSTS: ${{ secrets.VM_KNOWN_HOSTS }}
-        run: |
-          mkdir -p ~/.ssh
-          chmod 700 ~/.ssh
-          printf '%s\n' "$VM_KNOWN_HOSTS" > ~/.ssh/known_hosts
-          chmod 600 ~/.ssh/known_hosts
+    steps:
+      - name: Login to Azure using OIDC
+        uses: azure/login@v2
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
 
       - name: Deploy application to Azure VM
         env:
-          VM_HOST: ${{ secrets.VM_HOST }}
-          VM_USER: ${{ secrets.VM_USER }}
           IMAGE_TAG: ${{ github.sha }}
+        shell: bash
         run: |
-          ssh -o BatchMode=yes \
-              -o StrictHostKeyChecking=yes \
-              "$VM_USER@$VM_HOST" \
-              "IMAGE_TAG='$IMAGE_TAG' bash -s" <<'REMOTE'
-                set -e
+          set -euo pipefail
 
-                cd /home/devops/nodejs-docker-cicd
+          echo "Preparing Azure VM deployment..."
+          echo "New image tag: $IMAGE_TAG"
 
-                OLD_IMAGE_TAG=""
+          DEPLOY_SCRIPT=$(cat <<'REMOTE'
+          set -Eeuo pipefail
 
-                if [ -f .env ]; then
-                  OLD_IMAGE_TAG=$(grep '^IMAGE_TAG=' .env | cut -d= -f2- || true)
-                fi
+          IMAGE_TAG="$1"
+          IMAGE_NAME="ghcr.io/amir3786/nodejs-docker-cicd"
+          APP_DIR="/home/devops/nodejs-docker-cicd"
 
-                if [ -z "$OLD_IMAGE_TAG" ]; then
-                  echo "First deployment detected."
-                else
-                  echo "Previous image: $OLD_IMAGE_TAG"
-                fi
+          cd "$APP_DIR"
 
-                echo "New image: $IMAGE_TAG"
+          OLD_IMAGE_TAG=""
 
-                if [ "$OLD_IMAGE_TAG" = "$IMAGE_TAG" ]; then
-                  echo "The requested image is already deployed."
-                  exit 0
-                fi
+          if [ -f .env ]; then
+            OLD_IMAGE_TAG=$(grep '^IMAGE_TAG=' .env | cut -d= -f2- || true)
+          fi
 
-                check_health() {
-                  echo "Checking application health..."
+          # Preserve the manually deployed image on the first
+          # automated deployment, even if .env does not exist.
+          if [ -z "$OLD_IMAGE_TAG" ]; then
+            OLD_IMAGE_ID=$(docker inspect --format '{{.Image}}' nodejs-api 2>/dev/null || true)
 
-                  for attempt in $(seq 1 10); do
-                    if curl --fail --silent http://localhost:3000/health; then
-                      echo
-                      return 0
-                    fi
+            if [ -n "$OLD_IMAGE_ID" ]; then
+              OLD_IMAGE_TAG="rollback-${IMAGE_TAG}"
+              docker image tag "$OLD_IMAGE_ID" "${IMAGE_NAME}:${OLD_IMAGE_TAG}"
+              echo "Saved existing application image for rollback."
+            else
+              echo "No previous application deployment detected."
+            fi
+          fi
 
-                    echo "Health check attempt $attempt failed. Retrying..."
-                    sleep 5
-                  done
+          echo "Previous image: ${OLD_IMAGE_TAG:-none}"
+          echo "New image: $IMAGE_TAG"
 
-                  return 1
-                }
+          if [ "$OLD_IMAGE_TAG" = "$IMAGE_TAG" ]; then
+            echo "Requested image is already deployed."
+            exit 0
+          fi
 
-                rollback() {
-                  echo "Deployment failed."
+          check_health() {
+            echo "Checking application health..."
 
-                  if [ -z "$OLD_IMAGE_TAG" ]; then
-                    echo "No previous version exists. Stopping failed deployment."
-                    sudo -n docker compose down || true
-                    rm -f .env
-                    return 0
-                  fi
+            for attempt in $(seq 1 10); do
+              if curl --fail --silent http://localhost:3000/health; then
+                echo
+                return 0
+              fi
 
-                  echo "Rolling back to: $OLD_IMAGE_TAG"
+              echo "Health check attempt $attempt failed."
+              sleep 5
+            done
 
-                  printf 'IMAGE_TAG=%s\n' "$OLD_IMAGE_TAG" > .env
+            return 1
+          }
 
-                  if ! sudo -n docker compose pull; then
-                    echo "ERROR: Previous image could not be pulled."
-                    return 1
-                  fi
+          rollback() {
+            echo "Deployment failed. Starting rollback..."
 
-                  if ! sudo -n docker compose up -d; then
-                    echo "ERROR: Previous application could not restart."
-                    return 1
-                  fi
+            if [ -z "$OLD_IMAGE_TAG" ]; then
+              echo "No previous image available."
+              docker compose down || true
+              rm -f .env
+              return 0
+            fi
 
-                  sudo -n docker compose ps
+            echo "Rolling back to: $OLD_IMAGE_TAG"
 
-                  if check_health; then
-                    echo "ROLLBACK SUCCESSFUL."
-                  else
-                    echo "CRITICAL: Rollback health check failed."
-                    sudo -n docker compose logs --tail=50
-                    return 1
-                  fi
+            printf 'IMAGE_TAG=%s\n' "$OLD_IMAGE_TAG" > .env
 
-                  return 0
-                }
+            if [[ "$OLD_IMAGE_TAG" == rollback-* ]]; then
+              if ! docker compose up -d --pull never; then
+                echo "ERROR: Local rollback image could not restart."
+                return 1
+              fi
+            else
+              if ! docker compose pull; then
+                echo "ERROR: Previous image could not be pulled."
+                return 1
+              fi
 
-                echo "Updating Docker image tag..."
-                printf 'IMAGE_TAG=%s\n' "$IMAGE_TAG" > .env
+              if ! docker compose up -d; then
+                echo "ERROR: Previous application could not restart."
+                return 1
+              fi
+            fi
 
-                echo "Pulling Docker image..."
-                if ! sudo -n docker compose pull; then
-                  rollback || true
-                  exit 1
-                fi
+            docker compose ps
 
-                echo "Starting application..."
-                if ! sudo -n docker compose up -d; then
-                  rollback || true
-                  exit 1
-                fi
+            if check_health; then
+              echo "ROLLBACK SUCCESSFUL."
+              return 0
+            fi
 
-                sudo -n docker compose ps
+            echo "CRITICAL: Rollback health check failed."
+            docker compose logs --tail=50
+            return 1
+          }
 
-                if check_health; then
-                  echo "DEPLOYMENT SUCCESSFUL!"
-                  exit 0
-                fi
+          echo "Updating image tag..."
+          printf 'IMAGE_TAG=%s\n' "$IMAGE_TAG" > .env
 
-                rollback || true
-                exit 1
+          echo "Pulling new Docker image..."
+          if ! docker compose pull; then
+            rollback || true
+            exit 1
+          fi
+
+          echo "Starting new application..."
+          if ! docker compose up -d; then
+            rollback || true
+            exit 1
+          fi
+
+          docker compose ps
+
+          if check_health; then
+            echo "DEPLOYMENT SUCCESSFUL!"
+
+            if [[ "$OLD_IMAGE_TAG" == rollback-* ]]; then
+              docker image rm "${IMAGE_NAME}:${OLD_IMAGE_TAG}" || true
+            fi
+
+            exit 0
+          fi
+
+          rollback || true
+          exit 1
           REMOTE
+          )
+
+          echo "Executing deployment through Azure Run Command..."
+
+          az vm run-command invoke \
+            --resource-group rg-nodejs-terraform \
+            --name vm-nodejs-app \
+            --command-id RunShellScript \
+            --scripts "$DEPLOY_SCRIPT" \
+            --parameters "$IMAGE_TAG" \
+            --query "value[0].message" \
+            -o tsv
